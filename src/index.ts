@@ -891,6 +891,12 @@ export class MochiClient {
       markdown: `![](${request.filename})`,
     };
   }
+
+  async removeAttachment(cardId: string, filename: string): Promise<void> {
+    await this.api.delete(
+      `/cards/${cardId}/attachments/${encodeURIComponent(filename)}`
+    );
+  }
 }
 
 // Server setup
@@ -996,6 +1002,39 @@ const DeleteDeckToolSchema = z.object({
   deckId: z
     .string()
     .describe("ID of the deck to permanently delete. This cannot be undone."),
+});
+
+// Schema for add attachment tool
+const AddAttachmentToolSchema = z.object({
+  cardId: z
+    .string()
+    .min(1)
+    .describe("ID of the card to attach the file to"),
+  filename: z
+    .string()
+    .min(1)
+    .describe(
+      "Filename including extension (e.g. 'img1234.png'). Used both as the storage key and as the Markdown reference."
+    ),
+  data: z
+    .string()
+    .min(1)
+    .describe("Base64-encoded file contents"),
+  contentType: z
+    .string()
+    .optional()
+    .describe(
+      "Optional MIME type. Inferred from filename extension if omitted (png, jpg, gif, webp, svg, mp3, wav, ogg, mp4, pdf)."
+    ),
+});
+
+// Schema for remove attachment tool
+const RemoveAttachmentToolSchema = z.object({
+  cardId: z.string().min(1).describe("ID of the card"),
+  filename: z
+    .string()
+    .min(1)
+    .describe("Exact filename of the attachment to remove"),
 });
 
 // Schema for archive deck tool
@@ -1207,6 +1246,91 @@ server.registerTool(
     try {
       await mochiClient.deleteCard(args.cardId);
       const response = { success: true, cardId: args.cardId };
+      return {
+        content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
+        structuredContent: response,
+      };
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+const AddAttachmentResponseSchema = z
+  .object({
+    filename: z.string().describe("Filename of the uploaded attachment"),
+    markdown: z
+      .string()
+      .describe("Markdown reference to embed the attachment in card content"),
+    cardId: z.string().describe("ID of the card the attachment was added to"),
+  })
+  .strict();
+
+server.registerTool(
+  "add_attachment",
+  {
+    title: "Add attachment to flashcard on Mochi",
+    description:
+      "Upload an attachment (image, audio, PDF, etc.) to an existing card. Returns the Markdown reference to embed in card content. Uploading with the same filename replaces the existing attachment.",
+    inputSchema: AddAttachmentToolSchema,
+    outputSchema: AddAttachmentResponseSchema,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  async (args: z.infer<typeof AddAttachmentToolSchema>) => {
+    try {
+      const result = await mochiClient.addAttachment({
+        cardId: args.cardId,
+        filename: args.filename,
+        data: args.data,
+        contentType: args.contentType,
+      });
+      const response = { ...result, cardId: args.cardId };
+      return {
+        content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
+        structuredContent: response,
+      };
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+const RemoveAttachmentResponseSchema = z
+  .object({
+    success: z.boolean().describe("Whether the removal was successful"),
+    cardId: z.string().describe("ID of the card"),
+    filename: z.string().describe("Filename that was removed"),
+  })
+  .strict();
+
+server.registerTool(
+  "remove_attachment",
+  {
+    title: "Remove attachment from flashcard on Mochi",
+    description:
+      "Permanently delete an attachment from a card. Note that any Markdown references in the card content will still point to the now-missing file.",
+    inputSchema: RemoveAttachmentToolSchema,
+    outputSchema: RemoveAttachmentResponseSchema,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  async (args: z.infer<typeof RemoveAttachmentToolSchema>) => {
+    try {
+      await mochiClient.removeAttachment(args.cardId, args.filename);
+      const response = {
+        success: true,
+        cardId: args.cardId,
+        filename: args.filename,
+      };
       return {
         content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
         structuredContent: response,
