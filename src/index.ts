@@ -65,6 +65,28 @@ const CreateCardRequestSchema = z.object({
     .describe(
       "REQUIRED when referencing images/audio in content. Map of filename (with extension) to base64 data. Example: { 'img1234.png': '<base64>' } and reference as ![](img1234.png). The filename must match EXACTLY including extension."
     ),
+  reviewReverse: z
+    .boolean()
+    .optional()
+    .describe(
+      "If true, also schedule a reverse-direction review (answer → question) in addition to the normal direction."
+    ),
+  pos: z
+    .string()
+    .optional()
+    .describe(
+      "Lex-sortable position string for ordering within the deck (e.g. '6V' sits between '6' and '7')"
+    ),
+  archived: z
+    .boolean()
+    .optional()
+    .describe("Create the card pre-archived"),
+  fields: z
+    .record(z.string(), CreateCardFieldSchema)
+    .optional()
+    .describe(
+      "Map of template field IDs to field values. Use this when templateId is set. For lookup by field NAME instead of ID, use create_card_from_template."
+    ),
 });
 
 const UpdateCardRequestSchema = z.object({
@@ -80,6 +102,28 @@ const UpdateCardRequestSchema = z.object({
     .record(z.string(), CreateCardFieldSchema)
     .optional()
     .describe("Updated map of field IDs to field values"),
+  tags: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Replace the card's tags. Pass the full desired tag list — this overwrites existing tags."
+    ),
+  pos: z
+    .string()
+    .optional()
+    .describe("Lex-sortable position string for reordering within the deck"),
+  reviewReverse: z
+    .boolean()
+    .optional()
+    .describe(
+      "Whether the card is scheduled for reverse-direction review (answer → question)"
+    ),
+  attachments: z
+    .record(z.string(), z.string())
+    .optional()
+    .describe(
+      "Add attachments to this card. Map of filename (with extension) to base64 data. Existing attachments with the same filename are replaced."
+    ),
 });
 
 const ListDecksParamsSchema = z.object({
@@ -161,6 +205,22 @@ const CreateCardFromTemplateSchema = z.object({
     .describe(
       "REQUIRED when referencing images/audio in fields. Map of filename (with extension) to base64 data. Example: { 'img1234.png': '<base64>' } and reference as ![alt](img1234.png). The filename must match EXACTLY including extension."
     ),
+  pos: z
+    .string()
+    .optional()
+    .describe(
+      "Lex-sortable position string for ordering within the deck"
+    ),
+  archived: z
+    .boolean()
+    .optional()
+    .describe("Create the card pre-archived"),
+  reviewReverse: z
+    .boolean()
+    .optional()
+    .describe(
+      "If true, also schedule a reverse-direction review (answer → question)"
+    ),
 });
 
 // Internal type for adding attachments (used by addAttachment method)
@@ -175,12 +235,19 @@ interface AddAttachmentRequest {
 function toMochiCreateCardRequest(
   params: CreateCardRequest
 ): Record<string, unknown> {
-  return {
+  const result: Record<string, unknown> = {
     content: params.content,
     "deck-id": params.deckId,
     "template-id": params.templateId,
     "manual-tags": params.tags,
   };
+  if (params.reviewReverse !== undefined) {
+    result["review-reverse?"] = params.reviewReverse;
+  }
+  if (params.pos !== undefined) result.pos = params.pos;
+  if (params.archived !== undefined) result["archived?"] = params.archived;
+  if (params.fields !== undefined) result.fields = params.fields;
+  return result;
 }
 
 function toMochiUpdateCardRequest(
@@ -194,6 +261,11 @@ function toMochiUpdateCardRequest(
   if (params.archived !== undefined) result["archived?"] = params.archived;
   if (params.trashed !== undefined) result["trashed?"] = params.trashed;
   if (params.fields !== undefined) result.fields = params.fields;
+  if (params.tags !== undefined) result["manual-tags"] = params.tags;
+  if (params.pos !== undefined) result.pos = params.pos;
+  if (params.reviewReverse !== undefined) {
+    result["review-reverse?"] = params.reviewReverse;
+  }
   return result;
 }
 
@@ -613,13 +685,20 @@ export class MochiClient {
     // Build content from field values (joined with separator for multi-field templates)
     const content = fieldValues.join("\n---\n");
 
-    const mochiRequest = {
+    const mochiRequest: Record<string, unknown> = {
       content,
       "deck-id": request.deckId,
       "template-id": request.templateId,
       "manual-tags": request.tags,
       fields,
     };
+    if (request.pos !== undefined) mochiRequest.pos = request.pos;
+    if (request.archived !== undefined) {
+      mochiRequest["archived?"] = request.archived;
+    }
+    if (request.reviewReverse !== undefined) {
+      mochiRequest["review-reverse?"] = request.reviewReverse;
+    }
 
     const response = await this.api.post("/cards", mochiRequest);
     return CreateCardResponseSchema.parse(response.data);
@@ -709,6 +788,28 @@ const UpdateFlashcardToolSchema = z.object({
     .optional()
     .describe(
       "Set to true to soft-delete (move to trash). This can be undone by setting to false."
+    ),
+  tags: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Replace the card's tags. Pass the full desired tag list — this overwrites existing tags."
+    ),
+  pos: z
+    .string()
+    .optional()
+    .describe("Lex-sortable position string for reordering within the deck"),
+  reviewReverse: z
+    .boolean()
+    .optional()
+    .describe(
+      "Whether the card is scheduled for reverse-direction review (answer → question)"
+    ),
+  attachments: z
+    .record(z.string(), z.string())
+    .optional()
+    .describe(
+      "Add attachments to the card. Map of filename (with extension) to base64 data. Filenames already on the card are replaced."
     ),
 });
 
@@ -878,8 +979,19 @@ server.registerTool(
   },
   async (args: z.infer<typeof UpdateFlashcardToolSchema>) => {
     try {
-      const { cardId, ...updateArgs } = args;
+      const { cardId, attachments, ...updateArgs } = args;
       const response = await mochiClient.updateCard(cardId, updateArgs);
+
+      if (attachments) {
+        for (const [filename, data] of Object.entries(attachments)) {
+          await mochiClient.addAttachment({
+            cardId: response.id,
+            filename,
+            data,
+          });
+        }
+      }
+
       return {
         content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
         structuredContent: response,
