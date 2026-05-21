@@ -67,19 +67,39 @@ Add the following to your `claude_desktop_config.json`:
 
 ## Available Tools
 
+### Flashcards
+
 | Tool | Description |
 |------|-------------|
-| `mochi_create_flashcard` | Create a new flashcard in Mochi |
-| `mochi_create_card_from_template` | Create a flashcard using a template with field names (auto-maps to IDs) |
-| `mochi_update_flashcard` | Update a flashcard's content, deck, template, or fields. Can also soft-delete with `trashed` property |
-| `mochi_delete_flashcard` | Permanently delete a flashcard and its attachments (cannot be undone) |
-| `mochi_archive_flashcard` | Archive or unarchive a flashcard |
-| `mochi_add_attachment` | Add an attachment (image, audio, etc.) to a card using base64 data |
-| `mochi_list_flashcards` | List flashcards, optionally filtered by deck |
-| `mochi_list_decks` | List all decks |
-| `mochi_list_templates` | List all templates with their field definitions |
-| `mochi_get_template` | Get a single template by ID |
-| `mochi_get_due_cards` | Get flashcards due for review |
+| `mochi_create_flashcard` | Create a new flashcard. Supports `pos`, `archived`, `reviewReverse`, and a raw `fields` map for template-backed cards. |
+| `mochi_create_card_from_template` | Create a flashcard using a template, mapping field names → IDs automatically. |
+| `mochi_get_flashcard` | Fetch a single flashcard by ID (returns full data including timestamps and review history). |
+| `mochi_list_flashcards` | List flashcards, optionally filtered by deck. |
+| `mochi_update_flashcard` | Update content, deck, template, fields, tags, pos, reviewReverse, archive/trash state, or add attachments. |
+| `mochi_delete_flashcard` | Permanently delete a flashcard and its attachments (cannot be undone). |
+| `mochi_archive_flashcard` | Archive or unarchive a flashcard. |
+| `mochi_add_attachment` | Add a base64-encoded attachment (image, audio, PDF, etc.) to an existing card. |
+| `mochi_remove_attachment` | Remove an attachment from a card. |
+| `mochi_get_due_cards` | Get flashcards due for review (optionally filtered by deck/date). |
+
+### Decks
+
+| Tool | Description |
+|------|-------------|
+| `mochi_create_deck` | Create a new deck. Supports `parentId`, `sort`, display config, and `reviewReverse`. |
+| `mochi_get_deck` | Fetch a single deck by ID. |
+| `mochi_list_decks` | List decks. Pass `includeArchived: true` to include archived/trashed decks. |
+| `mochi_update_deck` | Rename, move, archive, trash, or change display config on a deck. |
+| `mochi_archive_deck` | Archive or unarchive a deck. |
+| `mochi_delete_deck` | Permanently delete a deck and its cards (cannot be undone). |
+
+### Templates
+
+| Tool | Description |
+|------|-------------|
+| `mochi_create_template` | Create a template. The Mochi API has no template update/delete — only create + read. |
+| `mochi_list_templates` | List all templates with their field definitions. |
+| `mochi_get_template` | Get a single template by ID. |
 
 ## Resources
 
