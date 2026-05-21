@@ -131,6 +131,86 @@ const ListDecksParamsSchema = z.object({
     .string()
     .optional()
     .describe("Pagination bookmark for fetching next page of results"),
+  includeArchived: z
+    .boolean()
+    .optional()
+    .describe(
+      "If true, include archived and trashed decks in the results. Defaults to false."
+    ),
+});
+
+const CreateDeckRequestSchema = z.object({
+  name: z.string().min(1).describe("Name of the deck"),
+  parentId: z
+    .string()
+    .optional()
+    .describe("Optional ID of the parent deck to create this deck under"),
+  sort: z
+    .number()
+    .optional()
+    .describe("Integer ordering within the parent deck"),
+  archived: z
+    .boolean()
+    .optional()
+    .describe("Create the deck pre-archived"),
+  sortBy: z
+    .string()
+    .optional()
+    .describe(
+      "Field used to sort cards in the deck (e.g. 'created-at', 'updated-at', 'manual')"
+    ),
+  sortByDirection: z
+    .string()
+    .optional()
+    .describe("Sort direction ('asc' or 'desc')"),
+  cardsView: z
+    .string()
+    .optional()
+    .describe("Display style for cards in the deck"),
+  showSides: z
+    .boolean()
+    .optional()
+    .describe("Whether both sides of cards are shown together"),
+  reviewReverse: z
+    .boolean()
+    .optional()
+    .describe(
+      "Deck-level default for reverse-direction review on new cards"
+    ),
+});
+
+const UpdateDeckRequestSchema = z.object({
+  name: z.string().optional().describe("Updated name of the deck"),
+  parentId: z
+    .string()
+    .optional()
+    .nullable()
+    .describe("Move the deck under a different parent. Use null to un-nest."),
+  sort: z.number().optional().describe("Integer ordering within the parent"),
+  archived: z
+    .boolean()
+    .optional()
+    .describe("Whether the deck is archived"),
+  trashed: z
+    .boolean()
+    .optional()
+    .describe(
+      "Set to true to soft-delete (move to trash). Reversible by setting to false."
+    ),
+  sortBy: z.string().optional().describe("Field used to sort cards"),
+  sortByDirection: z
+    .string()
+    .optional()
+    .describe("Sort direction ('asc' or 'desc')"),
+  cardsView: z.string().optional().describe("Display style for cards"),
+  showSides: z
+    .boolean()
+    .optional()
+    .describe("Whether both sides of cards are shown together"),
+  reviewReverse: z
+    .boolean()
+    .optional()
+    .describe("Deck-level default for reverse-direction review"),
 });
 
 const ListCardsParamsSchema = z.object({
@@ -269,6 +349,30 @@ function toMochiUpdateCardRequest(
   return result;
 }
 
+function toMochiDeckRequest(
+  params: CreateDeckRequest | UpdateDeckRequest,
+  base: Record<string, unknown>
+): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...base };
+  if ("name" in params && params.name !== undefined) result.name = params.name;
+  if (params.parentId !== undefined) result["parent-id"] = params.parentId;
+  if (params.sort !== undefined) result.sort = params.sort;
+  if (params.archived !== undefined) result["archived?"] = params.archived;
+  if ("trashed" in params && params.trashed !== undefined) {
+    result["trashed?"] = params.trashed;
+  }
+  if (params.sortBy !== undefined) result["sort-by"] = params.sortBy;
+  if (params.sortByDirection !== undefined) {
+    result["sort-by-direction"] = params.sortByDirection;
+  }
+  if (params.cardsView !== undefined) result["cards-view"] = params.cardsView;
+  if (params.showSides !== undefined) result["show-sides?"] = params.showSides;
+  if (params.reviewReverse !== undefined) {
+    result["review-reverse?"] = params.reviewReverse;
+  }
+  return result;
+}
+
 function toMochiListCardsParams(
   params: ListCardsParams
 ): Record<string, unknown> {
@@ -345,6 +449,8 @@ type GetDueCardsParams = z.infer<typeof GetDueCardsParamsSchema>;
 type CreateCardFromTemplateParams = z.infer<
   typeof CreateCardFromTemplateSchema
 >;
+type CreateDeckRequest = z.infer<typeof CreateDeckRequestSchema>;
+type UpdateDeckRequest = z.infer<typeof UpdateDeckRequestSchema>;
 
 // Response Zod schemas
 const CardSchema = z
@@ -595,14 +701,37 @@ export class MochiClient {
     const validatedParams = params
       ? ListDecksParamsSchema.parse(params)
       : undefined;
-    const response = await this.api.get("/decks", { params: validatedParams });
+    const { includeArchived, ...apiParams } = validatedParams ?? {};
+    const response = await this.api.get("/decks", { params: apiParams });
     const parsed = ListDecksResponseSchema.parse(response.data);
+    const docs = includeArchived
+      ? parsed.docs
+      : parsed.docs.filter((deck) => !deck["archived?"] && !deck["trashed?"]);
     return {
       bookmark: parsed.bookmark,
-      docs: parsed.docs
-        .filter((deck) => !deck["archived?"] && !deck["trashed?"])
-        .sort((a, b) => a.sort - b.sort),
+      docs: docs.sort((a, b) => a.sort - b.sort),
     };
+  }
+
+  async createDeck(
+    request: CreateDeckRequest
+  ): Promise<z.infer<typeof DeckSchema>> {
+    const mochiRequest = toMochiDeckRequest(request, { name: request.name });
+    const response = await this.api.post("/decks", mochiRequest);
+    return DeckSchema.parse(response.data);
+  }
+
+  async updateDeck(
+    deckId: string,
+    request: UpdateDeckRequest
+  ): Promise<z.infer<typeof DeckSchema>> {
+    const mochiRequest = toMochiDeckRequest(request, {});
+    const response = await this.api.post(`/decks/${deckId}`, mochiRequest);
+    return DeckSchema.parse(response.data);
+  }
+
+  async deleteDeck(deckId: string): Promise<void> {
+    await this.api.delete(`/decks/${deckId}`);
   }
 
   async listCards(params?: ListCardsParams): Promise<ListCardsResponse> {
@@ -823,6 +952,55 @@ const DeleteFlashcardToolSchema = z.object({
 // Schema for archive flashcard tool
 const ArchiveFlashcardToolSchema = z.object({
   cardId: z.string().describe("ID of the card to archive"),
+  archived: z
+    .boolean()
+    .default(true)
+    .describe("Set to true to archive, false to unarchive"),
+});
+
+// Schema for update deck tool (combines deckId with update fields)
+const UpdateDeckToolSchema = z.object({
+  deckId: z.string().describe("ID of the deck to update"),
+  name: z.string().optional().describe("Updated name of the deck"),
+  parentId: z
+    .string()
+    .optional()
+    .nullable()
+    .describe("Move under a different parent. Use null to un-nest."),
+  sort: z.number().optional().describe("Integer ordering within the parent"),
+  archived: z.boolean().optional().describe("Whether the deck is archived"),
+  trashed: z
+    .boolean()
+    .optional()
+    .describe(
+      "Set to true to soft-delete the deck (reversible). Use delete_deck to permanently remove."
+    ),
+  sortBy: z.string().optional().describe("Field used to sort cards"),
+  sortByDirection: z
+    .string()
+    .optional()
+    .describe("Sort direction ('asc' or 'desc')"),
+  cardsView: z.string().optional().describe("Display style for cards"),
+  showSides: z
+    .boolean()
+    .optional()
+    .describe("Whether both sides of cards are shown together"),
+  reviewReverse: z
+    .boolean()
+    .optional()
+    .describe("Deck-level default for reverse-direction review"),
+});
+
+// Schema for delete deck tool
+const DeleteDeckToolSchema = z.object({
+  deckId: z
+    .string()
+    .describe("ID of the deck to permanently delete. This cannot be undone."),
+});
+
+// Schema for archive deck tool
+const ArchiveDeckToolSchema = z.object({
+  deckId: z.string().describe("ID of the deck to archive"),
   archived: z
     .boolean()
     .default(true)
@@ -1170,6 +1348,129 @@ server.registerTool(
   async (args) => {
     try {
       const response = await mochiClient.listDecks(args);
+      return {
+        content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
+        structuredContent: response,
+      };
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+server.registerTool(
+  "create_deck",
+  {
+    title: "Create deck on Mochi",
+    description:
+      "Create a new deck. Optionally nest under an existing deck by providing parentId.",
+    inputSchema: CreateDeckRequestSchema,
+    outputSchema: DeckSchema,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  async (args: CreateDeckRequest) => {
+    try {
+      const response = await mochiClient.createDeck(args);
+      return {
+        content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
+        structuredContent: response,
+      };
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+server.registerTool(
+  "update_deck",
+  {
+    title: "Update deck on Mochi",
+    description:
+      "Update a deck's name, parent, sort, archive/trash state, or display config. Use delete_deck to permanently remove or archive_deck for the archive/unarchive shortcut.",
+    inputSchema: UpdateDeckToolSchema,
+    outputSchema: DeckSchema,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  async (args: z.infer<typeof UpdateDeckToolSchema>) => {
+    try {
+      const { deckId, ...updateArgs } = args;
+      const response = await mochiClient.updateDeck(deckId, updateArgs);
+      return {
+        content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
+        structuredContent: response,
+      };
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+const DeleteDeckResponseSchema = z
+  .object({
+    success: z.boolean().describe("Whether the deletion was successful"),
+    deckId: z.string().describe("ID of the deleted deck"),
+  })
+  .strict();
+
+server.registerTool(
+  "delete_deck",
+  {
+    title: "Delete deck on Mochi",
+    description:
+      "Permanently delete a deck and its cards. WARNING: This cannot be undone. For soft deletion, use update_deck with trashed: true.",
+    inputSchema: DeleteDeckToolSchema,
+    outputSchema: DeleteDeckResponseSchema,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  async (args: z.infer<typeof DeleteDeckToolSchema>) => {
+    try {
+      await mochiClient.deleteDeck(args.deckId);
+      const response = { success: true, deckId: args.deckId };
+      return {
+        content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
+        structuredContent: response,
+      };
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+server.registerTool(
+  "archive_deck",
+  {
+    title: "Archive deck on Mochi",
+    description:
+      "Archive or unarchive a deck. Archived decks are hidden from list_decks by default but not deleted.",
+    inputSchema: ArchiveDeckToolSchema,
+    outputSchema: DeckSchema,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  async (args: z.infer<typeof ArchiveDeckToolSchema>) => {
+    try {
+      const response = await mochiClient.updateDeck(args.deckId, {
+        archived: args.archived,
+      });
       return {
         content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
         structuredContent: response,
