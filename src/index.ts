@@ -238,6 +238,74 @@ const GetTemplateParamsSchema = z.object({
   templateId: z.string().min(1).describe("ID of the template to fetch"),
 });
 
+const CreateTemplateFieldSchema = z.object({
+  id: z
+    .string()
+    .min(1)
+    .describe(
+      "Unique field ID within the template (also the key in the fields map)"
+    ),
+  name: z
+    .string()
+    .min(1)
+    .describe(
+      "Display name of the field. Referenced in template content as '<< Field name >>'."
+    ),
+  pos: z
+    .string()
+    .min(1)
+    .describe(
+      "Lex-sortable position string for ordering fields within the template"
+    ),
+  type: z
+    .string()
+    .optional()
+    .nullable()
+    .describe(
+      "Field type: omit (or null/text) for user input; 'ai', 'speech', 'translate', or 'dictionary' for auto-generated"
+    ),
+  source: z
+    .string()
+    .optional()
+    .nullable()
+    .describe("Source field ID for auto-generated fields"),
+  options: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe(
+      "Field options (e.g. { 'multi-line?': true } to allow multi-line input)"
+    ),
+});
+
+const CreateTemplateRequestSchema = z.object({
+  name: z.string().min(1).describe("Name of the template"),
+  content: z
+    .string()
+    .min(1)
+    .describe(
+      "Template content in markdown. Reference fields with '<< Field name >>'. Separate sides with '---' on its own line."
+    ),
+  pos: z
+    .string()
+    .optional()
+    .describe(
+      "Lex-sortable position string for ordering this template in the template list"
+    ),
+  fields: z
+    .record(z.string(), CreateTemplateFieldSchema)
+    .describe(
+      "Map of field-id to field definition. Each entry's 'id' should match its map key."
+    ),
+  style: z
+    .string()
+    .optional()
+    .describe("Optional custom CSS for the template"),
+  options: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("Optional template-level options"),
+});
+
 const GetCardParamsSchema = z.object({
   cardId: z.string().min(1).describe("ID of the card to fetch"),
 });
@@ -451,6 +519,7 @@ type CreateCardFromTemplateParams = z.infer<
 >;
 type CreateDeckRequest = z.infer<typeof CreateDeckRequestSchema>;
 type UpdateDeckRequest = z.infer<typeof UpdateDeckRequestSchema>;
+type CreateTemplateRequest = z.infer<typeof CreateTemplateRequestSchema>;
 
 // Response Zod schemas
 const CardSchema = z
@@ -776,6 +845,21 @@ export class MochiClient {
     templateId: string
   ): Promise<z.infer<typeof TemplateSchema>> {
     const response = await this.api.get(`/templates/${templateId}`);
+    return TemplateSchema.parse(response.data);
+  }
+
+  async createTemplate(
+    request: CreateTemplateRequest
+  ): Promise<z.infer<typeof TemplateSchema>> {
+    const mochiRequest: Record<string, unknown> = {
+      name: request.name,
+      content: request.content,
+      fields: request.fields,
+    };
+    if (request.pos !== undefined) mochiRequest.pos = request.pos;
+    if (request.style !== undefined) mochiRequest.style = request.style;
+    if (request.options !== undefined) mochiRequest.options = request.options;
+    const response = await this.api.post("/templates", mochiRequest);
     return TemplateSchema.parse(response.data);
   }
 
@@ -1623,6 +1707,34 @@ server.registerTool(
   async (args) => {
     try {
       const response = await mochiClient.listTemplates(args);
+      return {
+        content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
+        structuredContent: response,
+      };
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+server.registerTool(
+  "create_template",
+  {
+    title: "Create template on Mochi",
+    description:
+      "Create a new template. Define fields by ID in the `fields` map; reference them in `content` as '<< Field name >>'. The API has no update/delete for templates — only create.",
+    inputSchema: CreateTemplateRequestSchema,
+    outputSchema: TemplateSchema,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  async (args: CreateTemplateRequest) => {
+    try {
+      const response = await mochiClient.createTemplate(args);
       return {
         content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
         structuredContent: response,
