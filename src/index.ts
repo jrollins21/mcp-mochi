@@ -236,6 +236,15 @@ const TemplateSchema = z
     fields: z
       .record(z.string(), TemplateFieldSchema)
       .describe("Map of field IDs to field definitions"),
+    style: z
+      .string()
+      .optional()
+      .nullable()
+      .describe("Custom CSS styling for the template"),
+    options: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("Template-level options"),
   })
   .strip();
 
@@ -271,12 +280,63 @@ const CardSchema = z
       ),
     name: z.string().describe("Display name of the card"),
     "deck-id": z.string().describe("ID of the deck containing the card"),
+    "template-id": z
+      .string()
+      .optional()
+      .nullable()
+      .describe("Template ID associated with this card, if any"),
     fields: z
       .record(z.string(), z.unknown())
       .optional()
       .describe(
         "Map of field IDs to field values. Need to match the field IDs in the template"
       ),
+    pos: z
+      .string()
+      .optional()
+      .nullable()
+      .describe("Lex-sortable position string for ordering within the deck"),
+    "archived?": z
+      .boolean()
+      .optional()
+      .nullable()
+      .describe("Whether the card is archived"),
+    "trashed?": z
+      .union([z.boolean(), z.object({ date: z.string() })])
+      .optional()
+      .nullable()
+      .describe("Trash state — boolean or timestamp object when trashed"),
+    "review-reverse?": z
+      .boolean()
+      .optional()
+      .nullable()
+      .describe("Whether this card is scheduled for reverse-direction review"),
+    "new?": z
+      .boolean()
+      .optional()
+      .describe("Whether the card has never been reviewed"),
+    "created-at": z
+      .object({ date: z.string() })
+      .optional()
+      .nullable()
+      .describe("Creation timestamp"),
+    "updated-at": z
+      .object({ date: z.string() })
+      .optional()
+      .nullable()
+      .describe("Last-update timestamp"),
+    reviews: z
+      .array(z.unknown())
+      .optional()
+      .describe("Review history entries"),
+    references: z
+      .array(z.unknown())
+      .optional()
+      .describe("References to other cards or external resources"),
+    attachments: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe("Map of attachment filenames to metadata"),
   })
   .strip();
 
@@ -299,6 +359,11 @@ const DeckSchema = z
     id: z.string().describe("Unique identifier for the deck"),
     sort: z.number().describe("Sort order of the deck"),
     name: z.string().describe("Display name of the deck"),
+    "parent-id": z
+      .string()
+      .optional()
+      .nullable()
+      .describe("ID of the parent deck, if this deck is nested"),
     "template-id": z
       .string()
       .optional()
@@ -310,12 +375,37 @@ const DeckSchema = z
       .nullable()
       .describe("Whether the deck is archived"),
     "trashed?": z
-      .object({ date: z.string() })
+      .union([z.boolean(), z.object({ date: z.string() })])
       .optional()
       .nullable()
       .describe(
-        "Timestamp when the deck was trashed, in ISO 8601 format (matching JavaScript's Date#toJSON)"
+        "Trash state — boolean or timestamp object when trashed (ISO 8601)"
       ),
+    "sort-by": z
+      .string()
+      .optional()
+      .nullable()
+      .describe("Field used to sort cards in the deck"),
+    "sort-by-direction": z
+      .string()
+      .optional()
+      .nullable()
+      .describe("Sort direction ('asc' or 'desc')"),
+    "cards-view": z
+      .string()
+      .optional()
+      .nullable()
+      .describe("Display style for cards in the deck"),
+    "show-sides?": z
+      .boolean()
+      .optional()
+      .nullable()
+      .describe("Whether both sides of cards are shown together"),
+    "review-reverse?": z
+      .boolean()
+      .optional()
+      .nullable()
+      .describe("Deck-level default for reverse-direction review"),
   })
   .strip();
 
