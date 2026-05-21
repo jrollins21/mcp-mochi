@@ -114,6 +114,14 @@ const GetTemplateParamsSchema = z.object({
   templateId: z.string().min(1).describe("ID of the template to fetch"),
 });
 
+const GetCardParamsSchema = z.object({
+  cardId: z.string().min(1).describe("ID of the card to fetch"),
+});
+
+const GetDeckParamsSchema = z.object({
+  deckId: z.string().min(1).describe("ID of the deck to fetch"),
+});
+
 const GetDueCardsParamsSchema = z.object({
   deckId: z
     .string()
@@ -499,6 +507,16 @@ export class MochiClient {
     const mochiRequest = toMochiUpdateCardRequest(request);
     const response = await this.api.post(`/cards/${cardId}`, mochiRequest);
     return CreateCardResponseSchema.parse(response.data);
+  }
+
+  async getCard(cardId: string): Promise<CreateCardResponse> {
+    const response = await this.api.get(`/cards/${cardId}`);
+    return CreateCardResponseSchema.parse(response.data);
+  }
+
+  async getDeck(deckId: string): Promise<z.infer<typeof DeckSchema>> {
+    const response = await this.api.get(`/decks/${deckId}`);
+    return DeckSchema.parse(response.data);
   }
 
   async listDecks(params?: ListDecksParams): Promise<ListDecksResponse> {
@@ -940,6 +958,34 @@ server.registerTool(
 );
 
 server.registerTool(
+  "get_flashcard",
+  {
+    title: "Get flashcard by ID on Mochi",
+    description:
+      "Fetch a single flashcard by its ID. Returns full card data including review history, timestamps, and template/position info.",
+    inputSchema: GetCardParamsSchema.shape,
+    outputSchema: CardSchema,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  async (args: z.infer<typeof GetCardParamsSchema>) => {
+    try {
+      const response = await mochiClient.getCard(args.cardId);
+      return {
+        content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
+        structuredContent: response,
+      };
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+server.registerTool(
   "list_flashcards",
   {
     title: "List flashcards on Mochi",
@@ -957,6 +1003,34 @@ server.registerTool(
   async (args) => {
     try {
       const response = await mochiClient.listCards(args);
+      return {
+        content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
+        structuredContent: response,
+      };
+    } catch (error) {
+      return formatToolError(error);
+    }
+  }
+);
+
+server.registerTool(
+  "get_deck",
+  {
+    title: "Get deck by ID on Mochi",
+    description:
+      "Fetch a single deck by its ID. Returns full deck config including parent-id, sort, archive/trash state, and display preferences.",
+    inputSchema: GetDeckParamsSchema.shape,
+    outputSchema: DeckSchema,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+  },
+  async (args: z.infer<typeof GetDeckParamsSchema>) => {
+    try {
+      const response = await mochiClient.getDeck(args.deckId);
       return {
         content: [{ type: "text", text: JSON.stringify(response, null, 2) }],
         structuredContent: response,
